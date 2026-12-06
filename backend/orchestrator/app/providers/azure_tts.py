@@ -26,6 +26,32 @@ class AzureStreamingTts(StreamingTts):
         self._speech_config.set_speech_synthesis_output_format(
             speechsdk.SpeechSynthesisOutputFormat.Raw16Khz16BitMonoPcm
         )
+        # One synthesizer per call leg, reused for every sentence. Its connection to Azure stays
+        # open, so the first audio arrives in ~170 ms instead of 0.5-1.8 s for a fresh one.
+        # (Connection.open() crashes this SDK build, so the connection is opened by a first,
+        # tiny synthesis instead.)
+        self._synth: speechsdk.SpeechSynthesizer | None = None
+        self._synth_voice = ""
+        self._busy = False
+
+    def _new_synth(self, voice: str) -> speechsdk.SpeechSynthesizer:
+        self._speech_config.speech_synthesis_voice_name = voice
+        return speechsdk.SpeechSynthesizer(speech_config=self._speech_config, audio_config=None)
+
+    async def prewarm(self, language: str) -> None:
+        """Open the Azure connection before the first sentence is spoken."""
+        voice = voice_for(language)
+        if self._synth is not None or self._busy:
+            return
+        self._busy = True
+        try:
+            synth = self._new_synth(voice)
+            await asyncio.to_thread(lambda: synth.speak_text_async("।").get())
+            self._synth, self._synth_voice = synth, voice
+        except Exception as exc:  # noqa: BLE001
+            log.warning("tts.prewarm_failed", error=str(exc))
+        finally:
+            self._busy = False
 
     async def stream_pcm(
         self, text: str, language: str, voice: str | None
@@ -33,10 +59,16 @@ class AzureStreamingTts(StreamingTts):
         if not text.strip():
             return
         voice_name = voice_for(language)
-        self._speech_config.speech_synthesis_voice_name = voice_name
         # Stream through the synthesizing event. A pull stream's read() never returns 0
         # after the last chunk, so the old loop hung after the first sentence.
-        synth = speechsdk.SpeechSynthesizer(speech_config=self._speech_config, audio_config=None)
+        # Reuse the open connection when it is free and the voice matches. A cancelled sentence
+        # (barge-in) may still be finishing on it, so a second request gets its own synthesizer.
+        reuse = self._synth is not None and not self._busy and self._synth_voice == voice_name
+        if reuse:
+            synth = self._synth
+        else:
+            synth = self._new_synth(voice_name)
+        self._busy = reuse or self._busy
         loop = asyncio.get_running_loop()
         chunks: asyncio.Queue[bytes | None] = asyncio.Queue()
         frame = self._settings.frame_bytes
@@ -55,6 +87,7 @@ class AzureStreamingTts(StreamingTts):
         future = synth.speak_text_async(text)
         waiter = asyncio.create_task(asyncio.to_thread(future.get))
         pending = b""
+        completed = False
         try:
             while True:
                 chunk = await chunks.get()
@@ -67,6 +100,7 @@ class AzureStreamingTts(StreamingTts):
             if pending:
                 yield pending
             result = await waiter
+            completed = True
             if result.reason != speechsdk.ResultReason.SynthesizingAudioCompleted:
                 details = result.cancellation_details
                 log.warning(
@@ -77,6 +111,23 @@ class AzureStreamingTts(StreamingTts):
         finally:
             if not waiter.done():
                 waiter.cancel()
+            synth.synthesizing.disconnect_all()
+            synth.synthesis_completed.disconnect_all()
+            synth.synthesis_canceled.disconnect_all()
+            if not completed:
+                # Cut off mid-sentence: stop it and never queue the next sentence behind it.
+                try:
+                    synth.stop_speaking_async()
+                except Exception:  # noqa: BLE001
+                    pass
+                if reuse:
+                    self._synth = None
+                    self._busy = False
+                    asyncio.create_task(self.prewarm(language))
+            elif reuse:
+                self._busy = False
+            elif self._synth is None or self._synth_voice != voice_name:
+                self._synth, self._synth_voice = synth, voice_name
 
     async def close(self) -> None:
         return None

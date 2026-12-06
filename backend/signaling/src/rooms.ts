@@ -34,7 +34,7 @@ export class RoomManager {
 
   listPresence(excludeUserId?: string): ClientInfo[] {
     return [...this.clients.values()]
-      .map((c) => c.info)
+      .map(({ info: { pushToken: _private, ...shared } }) => shared) // push tokens stay on the server
       .filter((info) => info.userId !== excludeUserId);
   }
 

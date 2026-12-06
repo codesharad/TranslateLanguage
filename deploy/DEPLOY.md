@@ -4,6 +4,30 @@ The phones must reach a public host. A laptop on your home Wi-Fi stops working a
 
 Free web hosts that sleep (Render's free instance) will drop live calls. Use a host that stays up: Render Starter, Railway with an always-on service, or a $4–6/month VPS.
 
+## Cheapest way to run it
+
+The whole stack idles at about 200 MB of memory and needs about 15 GB of disk (the speech image is 1.2 GB), so a 2 GB server is enough for early users. Prices change, so check each provider's page before you buy.
+
+1. **Free:** Oracle Cloud Always Free (Mumbai). Reports say the free Arm server is now 2 CPUs and 12 GB, more than enough. It needs a Visa or Mastercard (RuPay is reported not to work), and Mumbai capacity is often full, so you may have to retry.
+2. **Free for a while:** Azure for Students gives $100 of credit with no card, but it needs a student email and asks for a full-time student, so a BITS WILP email may not qualify. A small Central India VM sits next to your Azure Speech resource.
+3. **Paid, about $5 to $17 a month:** a small VPS in Mumbai or Bangalore with 2 GB or more (OVHcloud Mumbai, DigitalOcean Bangalore, or an Indian host that takes UPI). Skip plans under 2 GB.
+
+Domain: about ₹100 to ₹800 a year. A free name from DuckDNS also works with Caddy, but a real domain is better for a store listing.
+
+Everything above also needs: Twilio Verify for SMS sign-in, and `ALLOW_DEV_OTP=false`.
+
+## Backups
+
+`./backup.sh` saves a compressed copy of the database into `deploy/backups` and keeps the last 7. Run it daily from cron (`crontab -e`), and copy the folder off the server now and then.
+
+## Plans on the server
+
+Set a person's plan with the admin key (see the main README):
+
+```bash
+curl -X POST https://$DOMAIN/v1/admin/plan -H "x-admin-key: $ADMIN_API_KEY"   -H 'content-type: application/json' -d '{"phone":"+91...","plan":"premium","days":30}'
+```
+
 ## Render (GitHub)
 
 The public service is the Node signaling server. Phones open `wss://translatelanguage.onrender.com/v1/signal` and `wss://translatelanguage.onrender.com/v1/media`. The Python speech service stays on Render's private network. Both bind `process.env.PORT` / `os.environ["PORT"]` and trust `x-forwarded-for` from Render's proxy. `GET /health` is the uptime check.

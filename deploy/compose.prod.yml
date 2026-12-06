@@ -1,7 +1,14 @@
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   caddy:
     image: caddy:2
     restart: unless-stopped
+    logging: *logging
     ports:
       - "80:80"
       - "443:443"
@@ -17,6 +24,7 @@ services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
+    logging: *logging
     environment:
       POSTGRES_USER: translate
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
@@ -32,20 +40,41 @@ services:
   orchestrator:
     build: ../backend/orchestrator
     restart: unless-stopped
+    logging: *logging
     environment:
       ORCHESTRATOR_HOST: 0.0.0.0
       ORCHESTRATOR_PORT: "8090"
       PIPELINE_PROVIDER: ${PIPELINE_PROVIDER:-mock}
+      VAD_BACKEND: ${VAD_BACKEND:-silero}
+      VAD_SILENCE_MS: ${VAD_SILENCE_MS:-180}
+      AZURE_SPEECH_KEY: ${AZURE_SPEECH_KEY:-}
+      AZURE_SPEECH_REGION: ${AZURE_SPEECH_REGION:-centralindia}
+      AZURE_TRANSLATOR_KEY: ${AZURE_TRANSLATOR_KEY:-}
+      AZURE_TRANSLATOR_REGION: ${AZURE_TRANSLATOR_REGION:-centralindia}
 
   signaling:
     build: ../backend/signaling
     restart: unless-stopped
+    logging: *logging
     environment:
       SIGNALING_PORT: "8080"
       DATABASE_URL: postgres://translate:${POSTGRES_PASSWORD}@postgres:5432/translate
       ORCHESTRATOR_WS_URL: ws://orchestrator:8090/v1/media
       JWT_SECRET: ${JWT_SECRET}
       OTP_TTL_SEC: "300"
+      ALLOW_DEV_OTP: ${ALLOW_DEV_OTP:-false}
+      ADMIN_API_KEY: ${ADMIN_API_KEY:-}
+      LIMIT_USER_DAILY_MIN: ${LIMIT_USER_DAILY_MIN:-5}
+      LIMIT_USER_MONTHLY_MIN: ${LIMIT_USER_MONTHLY_MIN:-20}
+      LIMIT_SERVICE_MONTHLY_MIN: ${LIMIT_SERVICE_MONTHLY_MIN:-290}
+      LIMIT_SERVICE_MONTHLY_TTS_CHARS: ${LIMIT_SERVICE_MONTHLY_TTS_CHARS:-480000}
+      LIMIT_MEDIA_STREAMS: ${LIMIT_MEDIA_STREAMS:-6}
+      MONTHLY_BUDGET_USD: ${MONTHLY_BUDGET_USD:-10}
+      LIMIT_SERVICE_DAILY_USD: ${LIMIT_SERVICE_DAILY_USD:-1.5}
+      LIMIT_NEW_USER_RESERVE_PCT: ${LIMIT_NEW_USER_RESERVE_PCT:-30}
+      LIMIT_WELCOME_MIN: ${LIMIT_WELCOME_MIN:-10}
+      LIMIT_PREMIUM_DAILY_MIN: ${LIMIT_PREMIUM_DAILY_MIN:-30}
+      LIMIT_PREMIUM_MONTHLY_MIN: ${LIMIT_PREMIUM_MONTHLY_MIN:-300}
       TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
       TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
       TWILIO_VERIFY_SERVICE_SID: ${TWILIO_VERIFY_SERVICE_SID:-}

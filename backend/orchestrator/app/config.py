@@ -69,6 +69,10 @@ class Settings(BaseSettings):
     # Forward the speaker's original voice to the listener while no translation is playing.
     # Off: the listener hears only the translation, as the architecture intends.
     relay_original_voice: bool = False
+    # Drop a listener's mic frames while the other side's translated voice is estimated to be
+    # playing. The phone already mutes its own mic during playback and the device cancels echo,
+    # so this second guard only clipped replies. Off by default.
+    echo_guard: bool = False
     # Ignore a speaker's mic while their translated voice plays on the other phone. Only for
     # two phones in the same room, where each mic hears the other's speaker.
     crosstalk_guard: bool = False

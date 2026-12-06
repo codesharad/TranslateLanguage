@@ -8,6 +8,7 @@ import '../widgets/language_card.dart';
 import 'call_setup_sheet.dart';
 import 'change_phone_screen.dart';
 import 'invite_screen.dart';
+import 'plan_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -287,6 +288,16 @@ class _AccountTab extends StatelessWidget {
             width: double.infinity,
             height: 52,
             child: FilledButton.icon(
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PlanScreen())),
+              icon: const Icon(Icons.workspace_premium),
+              label: const Text('Plan and usage'),
+            ),
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            height: 52,
+            child: OutlinedButton.icon(
               onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ChangePhoneScreen())),
               icon: const Icon(Icons.sms_outlined),
               label: const Text('Change mobile number'),

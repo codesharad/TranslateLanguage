@@ -2,14 +2,30 @@ import http from "node:http";
 import cors from "cors";
 import express from "express";
 import { WebSocketServer } from "ws";
-import { authRouter } from "./auth/routes.js";
+import { adminRouter } from "./admin.js";
+import { authRouter, requireAuth } from "./auth/routes.js";
 import { config } from "./config.js";
 import { contactsRouter } from "./contacts/routes.js";
 import { migrate } from "./db/pool.js";
 import { devicesRouter } from "./devices/routes.js";
 import { attachClient } from "./handler.js";
-import { proxyMedia } from "./media/proxy.js";
+import { createMediaProxy } from "./media/proxy.js";
 import { rooms } from "./rooms.js";
+import { usageRouter } from "./usage/routes.js";
+import { UsageMeter } from "./usage/meter.js";
+import { pgUsageStore } from "./usage/pg_store.js";
+
+const meter = new UsageMeter(config.limits, pgUsageStore);
+setInterval(() => void meter.flush(), 5_000).unref();
+const proxyMedia = createMediaProxy({
+  orchestratorUrl: config.orchestratorWs,
+  meter,
+  maxStreams: config.maxMediaStreams,
+  isOnCall(callId, userId) {
+    const call = rooms.getCall(callId);
+    return Boolean(call && call.state !== "ended" && (call.callerId === userId || call.calleeId === userId));
+  },
+});
 
 const app = express();
 app.set("trust proxy", 1);
@@ -26,10 +42,12 @@ app.get("/health", (_req, res) => {
 
 app.use("/v1/auth", authRouter());
 app.use("/api/auth", authRouter());
+app.use("/v1/usage", usageRouter(meter));
+app.use("/v1/admin", adminRouter(meter));
 app.use("/v1/contacts", contactsRouter());
 app.use("/v1/devices", devicesRouter());
 
-app.get("/v1/users", (_req, res) => {
+app.get("/v1/users", requireAuth, (_req, res) => {
   res.json({ users: rooms.listPresence() });
 });
 
@@ -75,12 +93,16 @@ server.on("upgrade", (req, socket, head) => {
     console.log(`[ws] media from ${client}`);
     wss.handleUpgrade(req, socket, head, (ws) => {
       track(ws);
-      proxyMedia(ws, req);
+      proxyMedia(ws);
     });
     return;
   }
   socket.destroy();
 });
+
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.once(signal, () => void meter.flush().finally(() => process.exit(0)));
+}
 
 async function main(): Promise<void> {
   try {

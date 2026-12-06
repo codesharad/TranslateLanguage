@@ -10,6 +10,9 @@ CREATE TABLE IF NOT EXISTS users (
   last_seen_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+ALTER TABLE users ADD COLUMN IF NOT EXISTS plan TEXT NOT NULL DEFAULT 'free';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS plan_until TIMESTAMPTZ;
+
 CREATE TABLE IF NOT EXISTS otp_challenges (
   phone_e164    TEXT PRIMARY KEY,
   code_hash     TEXT NOT NULL,
@@ -60,3 +63,19 @@ CREATE INDEX IF NOT EXISTS otp_sends_phone_idx ON otp_sends (phone_e164, sent_at
 CREATE INDEX IF NOT EXISTS devices_user_idx ON devices (user_id);
 CREATE INDEX IF NOT EXISTS invites_phone_idx ON invites (phone_e164);
 CREATE INDEX IF NOT EXISTS invites_inviter_idx ON invites (inviter_id);
+
+-- Speech-service use per user per day (UTC), for cost limits. user_id is text to allow demo ids.
+CREATE TABLE IF NOT EXISTS usage_daily (
+  user_id       TEXT NOT NULL,
+  day           DATE NOT NULL,
+  audio_ms      BIGINT NOT NULL DEFAULT 0,
+  tts_chars     BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, day)
+);
+
+CREATE TABLE IF NOT EXISTS plan_requests (
+  user_id       TEXT PRIMARY KEY,
+  requested_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS usage_daily_day_idx ON usage_daily (day);

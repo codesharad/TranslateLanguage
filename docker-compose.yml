@@ -6,7 +6,7 @@ services:
       POSTGRES_PASSWORD: translate
       POSTGRES_DB: translate
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432" # this PC only
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -23,9 +23,23 @@ services:
       SIGNALING_PORT: "8080"
       DATABASE_URL: postgres://translate:translate@postgres:5432/translate
       ORCHESTRATOR_WS_URL: ws://orchestrator:8090/v1/media
-      JWT_SECRET: ${JWT_SECRET:-dev-only-change-me}
+      JWT_SECRET: ${JWT_SECRET:-} # required, see .env.example
       OTP_TTL_SEC: "300"
-      ALLOW_DEV_OTP: ${ALLOW_DEV_OTP:-true}
+      LIMIT_USER_DAILY_MIN: ${LIMIT_USER_DAILY_MIN:-5}
+      LIMIT_USER_MONTHLY_MIN: ${LIMIT_USER_MONTHLY_MIN:-20}
+      LIMIT_SERVICE_MONTHLY_MIN: ${LIMIT_SERVICE_MONTHLY_MIN:-290}
+      LIMIT_SERVICE_MONTHLY_TTS_CHARS: ${LIMIT_SERVICE_MONTHLY_TTS_CHARS:-480000}
+      LIMIT_MEDIA_STREAMS: ${LIMIT_MEDIA_STREAMS:-6}
+      MONTHLY_BUDGET_USD: ${MONTHLY_BUDGET_USD:-10}
+      LIMIT_SERVICE_DAILY_USD: ${LIMIT_SERVICE_DAILY_USD:-1.5}
+      LIMIT_NEW_USER_RESERVE_PCT: ${LIMIT_NEW_USER_RESERVE_PCT:-30}
+      LIMIT_WELCOME_MIN: ${LIMIT_WELCOME_MIN:-10}
+      COST_STT_USD_PER_HOUR: ${COST_STT_USD_PER_HOUR:-1}
+      COST_SPOKEN_USD_PER_M_CHARS: ${COST_SPOKEN_USD_PER_M_CHARS:-26}
+      LIMIT_PREMIUM_DAILY_MIN: ${LIMIT_PREMIUM_DAILY_MIN:-30}
+      LIMIT_PREMIUM_MONTHLY_MIN: ${LIMIT_PREMIUM_MONTHLY_MIN:-300}
+      ADMIN_API_KEY: ${ADMIN_API_KEY:-}
+      ALLOW_DEV_OTP: ${ALLOW_DEV_OTP:-false}
       DEV_OTP_CODE: ${DEV_OTP_CODE:-000000}
       APNS_KEY_PATH: ${APNS_KEY_PATH:-}
       APNS_KEY_ID: ${APNS_KEY_ID:-}
@@ -47,7 +61,7 @@ services:
   orchestrator:
     build: ./backend/orchestrator
     ports:
-      - "8090:8090"
+      - "127.0.0.1:8090:8090" # not public: the signaling server enforces usage limits
     environment:
       ORCHESTRATOR_HOST: 0.0.0.0
       ORCHESTRATOR_PORT: "8090"
@@ -58,8 +72,10 @@ services:
       VAD_BACKEND: ${VAD_BACKEND:-silero}
       VAD_SILENCE_MS: ${VAD_SILENCE_MS:-180}
       TARGET_E2E_MS: "1000"
+      PARTIAL_TRANSLATE: ${PARTIAL_TRANSLATE:-false}
       RELAY_ORIGINAL_VOICE: ${RELAY_ORIGINAL_VOICE:-false}
       CROSSTALK_GUARD: ${CROSSTALK_GUARD:-false}
+      ECHO_GUARD: ${ECHO_GUARD:-false}
       GOOGLE_APPLICATION_CREDENTIALS: ${GOOGLE_APPLICATION_CREDENTIALS:-}
       GOOGLE_PROJECT_ID: ${GOOGLE_PROJECT_ID:-}
       AZURE_SPEECH_KEY: ${AZURE_SPEECH_KEY:-}

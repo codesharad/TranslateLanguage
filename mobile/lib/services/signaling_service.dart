@@ -87,6 +87,14 @@ class SignalingService {
             _stopForAuth();
             return;
           }
+          if (channel.closeCode == 4001) {
+            // Another instance of the app registered this account (a restarted process after
+            // tapping Answer). Reconnecting would make the two knock each other off forever.
+            debugPrint('signaling replaced by another instance; stopping');
+            connected = false;
+            onStatus?.call(false);
+            return;
+          }
           _scheduleReconnect();
         },
         onError: (e) {
@@ -199,6 +207,13 @@ class SignalingService {
         'srcLang': hearLang,
       });
     }
+  }
+
+  /// Sends a diagnostic line that the server prints, so call problems can be traced without a cable.
+  void log(String message) {
+    try {
+      send({'type': 'client-log', 'message': message});
+    } catch (_) {}
   }
 
   void send(Map<String, dynamic> message) {

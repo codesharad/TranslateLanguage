@@ -102,6 +102,7 @@ class _TranslateLanguageAppState extends State<TranslateLanguageApp> {
   Widget build(BuildContext context) {
     return MultiProvider(
       providers: [
+        Provider.value(value: _api),
         Provider.value(value: _auth),
         ChangeNotifierProvider.value(value: _call),
       ],

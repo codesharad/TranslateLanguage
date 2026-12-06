@@ -307,6 +307,7 @@ class CallController extends ChangeNotifier {
     session!.speakerOn = !session!.speakerOn;
     await _webrtc?.setSpeaker(session!.speakerOn);
     await playback.setSpeaker(session!.speakerOn);
+    _syncMicGate();
     notifyListeners();
   }
 
@@ -469,7 +470,12 @@ class CallController extends ChangeNotifier {
     lastError = null;
     // Native incoming-call screen: rings, vibrates and lights up a locked screen.
     try {
-      await callkit.showIncoming(callId: callId, callerName: name, handle: from);
+      await callkit.showIncoming(
+        callId: callId,
+        callerName: name,
+        handle: from,
+        extra: {'from': from, 'callerName': name, if (callerHear != null) 'callerHear': callerHear},
+      );
     } catch (e) {
       debugPrint('callkit incoming $e');
     }
@@ -478,24 +484,72 @@ class CallController extends ChangeNotifier {
 
   Future<void> _onCallkitEvent(CallEvent? event) async {
     final type = event?.event;
+    _signaling?.log('callkit ${type?.name} session=${session?.callId ?? '-'} phase=${session?.phase.name ?? '-'}');
     if (type == Event.actionCallAccept) {
-      final callId = session?.callId;
+      final callId = _callIdFrom(event);
       if (callId != null && !_answering) {
         _answering = true;
-        session?.phase = CallPhase.connecting;
-        notifyListeners();
-        _signaling?.accept(callId);
         try {
+          // Tapping Answer from the notification can restart the app. Rebuild the call from the
+          // notification when this process no longer remembers it.
+          if (session == null || session!.callId != callId) {
+            _restoreIncoming(callId, event);
+          }
+          session?.phase = CallPhase.connecting;
+          notifyListeners();
+          _signaling?.accept(callId);
           await _startMedia(asOfferer: false);
+        } catch (e, st) {
+          debugPrint('callkit accept $e\n$st');
+          _signaling?.log('accept failed: $e');
+          lastError = 'Could not start call audio';
+          notifyListeners();
         } finally {
           _answering = false;
         }
       }
     } else if (type == Event.actionCallDecline) {
-      await hangup();
+      // Dismissing the notification after answering fires Decline too. Only a Decline while the
+      // call is still ringing is a real rejection.
+      final answered = _answering ||
+          session?.phase == CallPhase.connecting ||
+          session?.phase == CallPhase.active;
+      if (answered) {
+        _signaling?.log('ignored decline after answer phase=${session?.phase.name}');
+      } else {
+        await hangup();
+      }
     }
     // Ignore ACTION_CALL_ENDED on Android: ConnectionService fires it
     // immediately and was tearing down live calls.
+  }
+
+  String? _callIdFrom(CallEvent? event) {
+    final live = session?.callId;
+    if (live != null && live.isNotEmpty) return live;
+    final body = event?.body;
+    if (body is! Map) return null;
+    final extra = body['extra'];
+    final fromExtra = extra is Map ? extra['callId']?.toString() : null;
+    final id = (fromExtra != null && fromExtra.isNotEmpty) ? fromExtra : body['id']?.toString();
+    return (id == null || id.isEmpty) ? null : id;
+  }
+
+  void _restoreIncoming(String callId, CallEvent? event) {
+    final body = event?.body is Map ? Map<String, dynamic>.from(event!.body as Map) : <String, dynamic>{};
+    final extra = body['extra'] is Map ? Map<String, dynamic>.from(body['extra'] as Map) : <String, dynamic>{};
+    final from = (extra['from'] ?? body['handle'] ?? '').toString();
+    final callerHear = extra['callerHear']?.toString();
+    session = CallSession(
+      callId: callId,
+      localUserId: userId,
+      remoteUserId: from,
+      remoteName: (extra['callerName'] ?? body['nameCaller'] ?? from).toString(),
+      srcLang: src.bcp47,
+      dstLang: callerHear ?? dst.bcp47,
+      outbound: false,
+    );
+    dst = languageByCode(session!.dstLang);
   }
 
   Future<void> answerIncoming() async {
@@ -523,7 +577,11 @@ class CallController extends ChangeNotifier {
   }
 
   Future<void> _startMedia({required bool asOfferer}) async {
-    await WakelockPlus.enable();
+    try {
+      await WakelockPlus.enable();
+    } catch (e) {
+      debugPrint('wakelock $e');
+    }
     try {
       _webrtc = WebrtcCallService(
         onIce: (c) {
@@ -568,7 +626,15 @@ class CallController extends ChangeNotifier {
       debugPrint('tts playback $e');
     }
     _capture = AudioCaptureService(onFrame: (pcm) => _media?.sendPcm(pcm));
-    await _capture!.start();
+    try {
+      await _capture!.start();
+      _signaling?.log('mic started');
+    } catch (e) {
+      _signaling?.log('mic start failed: $e');
+      lastError = 'Microphone could not start. Check the microphone permission.';
+      notifyListeners();
+    }
+    _startMicWatch();
     session?.phase = CallPhase.active;
     connecting = false;
     notifyListeners();
@@ -632,6 +698,13 @@ class CallController extends ChangeNotifier {
       case 'error':
         final raw = event.json['message']?.toString() ?? 'Speech recognition failed';
         lastError = raw.replaceFirst(RegExp(r'^\[stt-error\]\s*'), '');
+        // Free minutes used up: point to the Account tab, where the plan screen explains the options.
+        if (event.json['code'] == 'quota') {
+          final reason = event.json['reason'];
+          if (reason == 'user_day' || reason == 'user_month' || reason == 'reserve') {
+            lastError = '$lastError Open Account > Plan and usage for Premium.';
+          }
+        }
         debugPrint('subtitle error $lastError');
         notifyListeners();
         break;
@@ -711,6 +784,8 @@ class CallController extends ChangeNotifier {
 
   Future<void> _teardown() async {
     unawaited(callkit.endAll().catchError((_) {}));
+    _micWatch?.cancel();
+    _micWatch = null;
     await _capture?.stop();
     await playback.stop();
     await _media?.close();
@@ -730,10 +805,38 @@ class CallController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Timer? _micWatch;
+
+  /// Reports mic activity to the server every 5 s so a phone that cannot be heard shows up in
+  /// the server log. Also reopens a mic gate that has been shut for far too long.
+  void _startMicWatch() {
+    _micWatch?.cancel();
+    var closedTicks = 0;
+    _micWatch = Timer.periodic(const Duration(seconds: 5), (_) {
+      final capture = _capture;
+      if (capture == null || session == null) return;
+      _signaling?.log(
+        'mic sent=${capture.sent} gated=${capture.skipped} muted=${session?.micMuted} '
+        'ducked=${session?.ducked} playing=$_hearingRemote speaker=${session?.speakerOn}',
+      );
+      closedTicks = capture.sent == 0 && capture.skipped > 0 ? closedTicks + 1 : 0;
+      capture.resetCounters();
+      if (closedTicks >= 3 && session?.micMuted != true) {
+        _signaling?.log('mic gate stuck; reopening');
+        session?.ducked = false;
+        _hearingRemote = false;
+        capture.setDucked(false);
+        closedTicks = 0;
+      }
+    });
+  }
+
   void _syncMicGate() {
-    _capture?.setDucked(
-      session?.micMuted == true || session?.ducked == true || _hearingRemote,
-    );
+    // On the loudspeaker the translated voice leaks into the mic, so the mic waits for it to
+    // finish. On the earpiece or a headset the device echo canceller handles it, and keeping the
+    // mic open lets the listener answer (or interrupt) without losing the start of a sentence.
+    final waitForPlayback = (session?.speakerOn ?? true) && _hearingRemote;
+    _capture?.setDucked(session?.micMuted == true || waitForPlayback);
   }
 
   @override

@@ -214,7 +214,9 @@ export function authRouter(): Router {
   r.get("/me", requireAuth, async (req, res) => {
     const { sub } = (req as AuthedRequest).user;
     const result = await query(
-      `SELECT id, phone_e164 AS phone, display_name AS "displayName", default_lang AS "defaultLang"
+      `SELECT id, phone_e164 AS phone, display_name AS "displayName", default_lang AS "defaultLang",
+         CASE WHEN plan = 'premium' AND (plan_until IS NULL OR plan_until > now()) THEN 'premium' ELSE 'free' END AS plan,
+         plan_until AS "planUntil"
        FROM users WHERE id = $1`,
       [sub],
     );

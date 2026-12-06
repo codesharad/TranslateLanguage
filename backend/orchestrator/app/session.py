@@ -80,6 +80,8 @@ class TranslationLeg:
         self._last_rx = time.monotonic()
         self._speaker_tag = zlib.crc32(start.peer_id.encode()) & 0xFFFF
         self._mt_seq = 0
+        self._uplink_counts: dict[str, int] = {}
+        self._uplink_logged_at = time.monotonic()
 
     async def run(self) -> None:
         self._stt.prepare_detection(self._hear_lang, self._dst_lang)
@@ -112,6 +114,9 @@ class TranslationLeg:
             hear=self._hear_lang,
             dst=self._dst_lang,
         )
+        prewarm = getattr(self._tts, "prewarm", None)
+        if prewarm is not None:
+            asyncio.create_task(prewarm(self._dst_lang), name="tts-prewarm")
         reader = asyncio.create_task(self._read_uplink(), name="uplink")
         self._stt_pump = asyncio.create_task(self._pump_stt(), name="stt-pump")
         watchdog = asyncio.create_task(self._watchdog(), name="watchdog")
@@ -140,10 +145,12 @@ class TranslationLeg:
                 data = message.get("bytes")
                 if data:
                     frame = PcmFrame.unpack(data)
-                    if self._room.uplink_is_echo(self._start.peer_id):
-                        log.debug("echo.drop", speaker_id=self._start.peer_id, tag=frame.speaker_tag)
+                    self._note_uplink("rx")
+                    if self._settings.echo_guard and self._room.uplink_is_echo(self._start.peer_id):
+                        self._note_uplink("echo_drop")
                         continue
                     if self._settings.crosstalk_guard and self._room.audible_elsewhere(self._start.peer_id):
+                        self._note_uplink("crosstalk_drop")
                         continue
                     await self._stt.push_pcm(frame.pcm)
                     tts_busy = self._tts_task is not None and not self._tts_task.done()
@@ -165,6 +172,16 @@ class TranslationLeg:
             log.warning("uplink.closed", error=str(exc))
         finally:
             self.stop()
+
+    def _note_uplink(self, kind: str) -> None:
+        """Count mic frames and log a summary every 5 s, so a silent leg shows why it is silent."""
+        counts = self._uplink_counts
+        counts[kind] = counts.get(kind, 0) + 1
+        now = time.monotonic()
+        if now - self._uplink_logged_at >= 5:
+            log.info("uplink.stats", peer=self._start.peer_id, hear=self._hear_lang, **counts)
+            self._uplink_counts = {}
+            self._uplink_logged_at = now
 
     async def _relay_pcm(self, pcm: bytes) -> None:
         self._room.mark_receivers_playing(
@@ -246,6 +263,8 @@ class TranslationLeg:
                 # One failed translation must not end captions for the rest of the call.
                 log.exception("stt.handle_failed", peer=self._start.peer_id)
                 self._utt_closed = True
+        if not self._closed.is_set():
+            log.warning("stt.ended", peer=self._start.peer_id, hear=self._hear_lang)
 
     async def _on_stt(self, partial: SttPartial) -> None:
         text = (partial.text or "").strip()
@@ -434,6 +453,7 @@ class TranslationLeg:
                     return
                 if first and probe:
                     probe.mark("tts_first_byte")
+                    log.info("latency", peer=self._start.peer_id, **probe.stages_ms())
                     await self._send_local(
                         dumps(
                             {

@@ -18,6 +18,13 @@ class AudioCaptureService {
   final BytesBuilder _stash = BytesBuilder(copy: false);
   static const frameBytes = 640; // 16000 * 0.02 * 2
   bool _ducked = false;
+  int sent = 0;
+  int skipped = 0;
+
+  void resetCounters() {
+    sent = 0;
+    skipped = 0;
+  }
 
   Future<void> start() async {
     final allowed = await _recorder.hasPermission();
@@ -54,11 +61,15 @@ class AudioCaptureService {
   }
 
   void _onBytes(Uint8List data) {
-    if (_ducked) return;
+    if (_ducked) {
+      skipped += data.length ~/ frameBytes;
+      return;
+    }
     _stash.add(data);
     var buf = _stash.takeBytes();
     var offset = 0;
     while (buf.length - offset >= frameBytes) {
+      sent += 1;
       onFrame(Uint8List.sublistView(buf, offset, offset + frameBytes));
       offset += frameBytes;
     }

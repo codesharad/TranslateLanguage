@@ -18,7 +18,7 @@ const registerSchema = z.object({
 
 export function attachClient(ws: WebSocket, req: IncomingMessage): void {
   let userId: string | null = null;
-  // Once a token is rejected this socket is done: no legacy register, no further messages.
+  // Once a token is rejected this socket is done: no further messages.
   let rejected = false;
 
   const rejectAuth = (err: unknown): void => {
@@ -67,11 +67,10 @@ export function attachClient(ws: WebSocket, req: IncomingMessage): void {
         return;
       }
       if (msg.type === "register") {
+        // Only a verified sign-in names the user; a userId sent by the client is ignored.
         if (!userId) {
-          // Legacy: register.userId still accepted for local two-device demos.
-          const legacyId = (msg as { userId?: string }).userId;
-          if (!legacyId) throw new Error("auth required");
-          userId = legacyId;
+          rejectAuth(new Error("auth required"));
+          return;
         }
         const body = registerSchema.parse({ ...msg, ...msg.payload });
         const profile = await loadUser(userId);
@@ -99,6 +98,10 @@ export function attachClient(ws: WebSocket, req: IncomingMessage): void {
       }
       if (!userId) {
         ws.send(JSON.stringify({ type: "error", payload: { message: "auth required" } }));
+        return;
+      }
+      if (msg.type === "client-log") {
+        console.log(`[client] ${userId.slice(0, 8)} ${String(msg.message ?? "").slice(0, 300)}`);
         return;
       }
       await handle(userId, { ...msg, type: canonicalEvent(msg.type) });
@@ -193,6 +196,7 @@ async function handle(userId: string, msg: WireMessage): Promise<void> {
       rooms.setState(call.callId, "active");
       await query(`UPDATE calls SET state = 'active' WHERE id = $1`, [call.callId]);
       const peer = rooms.peerOf(call, userId);
+      console.log(`[call] accept ${call.callId} by ${userId} peerOnline=${Boolean(rooms.getClient(peer))}`);
       rooms.send(peer, { type: "accept-call", callId: call.callId, from: userId });
       return;
     }
@@ -202,6 +206,7 @@ async function handle(userId: string, msg: WireMessage): Promise<void> {
       rooms.setState(call.callId, "ended");
       await query(`UPDATE calls SET state = 'ended', ended_at = now() WHERE id = $1`, [call.callId]);
       const peer = rooms.peerOf(call, userId);
+      console.log(`[call] ${msg.type} ${call.callId} by ${userId} state=${call.state}`);
       rooms.send(peer, { type: msg.type, callId: call.callId, from: userId });
       return;
     }

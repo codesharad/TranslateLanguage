@@ -163,4 +163,11 @@ class AzureStreamingStt(StreamingStt):
     def _on_canceled(self, evt: speechsdk.SpeechRecognitionCanceledEventArgs, generation: int) -> None:
         if generation != self._generation or self._loop is None:
             return
+        details = evt.result.cancellation_details
+        log.warning(
+            "stt.canceled",
+            reason=str(details.reason),
+            error_code=str(details.error_code),
+            detail=details.error_details,
+        )
         self._loop.call_soon_threadsafe(self._results.put_nowait, None)

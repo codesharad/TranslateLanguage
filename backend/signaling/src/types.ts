@@ -17,6 +17,7 @@ export type SignalKind =
   | "languages.set"
   | "language.set"
   | "ping"
+  | "client-log"
   | "pong"
   | "error";
 
